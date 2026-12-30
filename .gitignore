@@ -1,0 +1,10 @@
+__pycache__/
+.pytest_cache/
+.venv/
+data/
+config.json
+# your own map files stay out of git; the two demo cities are in it
+maps/*
+!maps/san-francisco.*
+!maps/seattle.*
+.DS_Store
