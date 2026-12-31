@@ -13,7 +13,7 @@ export function mapStyle(tiles) {
   return {
     version: 8, glyphs: base + 'fonts/{fontstack}/{range}.pbf',
     sources: {
-      map: { type: 'vector', url: 'pmtiles://' + base + tiles, attribution: '© OpenStreetMap contributors' },
+      map: { type: 'vector', url: 'pmtiles://' + base + tiles, attribution: '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>' },
       route: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
       others: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
     },

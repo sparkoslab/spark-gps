@@ -1,7 +1,7 @@
 import * as maplibre from './vendor/maplibre-gl.mjs';
 import { mapStyle } from './style.js';
 import { TURN } from './turns.js';
-import { Track, Car, feet, miles, minutes, clock, meters, heading } from './drive.js';
+import { Track, Glide, feet, miles, minutes, clock } from './drive.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -14,7 +14,7 @@ const ICON = {
 };
 const PUCK = '<svg viewBox="0 0 54 54"><circle cx="27" cy="27" r="25" fill="rgba(80,215,255,.16)"/><path d="M27 7l14 35-14-7.500L13 42z" fill="#fff" stroke="#50d7ff" stroke-width="2.500" stroke-linejoin="round"/></svg>';
 
-const S = { info: null, city: null, from: null, to: null, routes: [], pick: 0, avoid: false, track: null, car: null, times: 1, watch: null, voice: false, said: '', me: null };
+const S = { info: null, city: null, from: null, to: null, routes: [], pick: 0, avoid: false, track: null, glide: null, times: 1, watch: null, voice: false, said: '', me: null };
 let map, origin, flag, puck, frame = 0;
 
 async function api(path, body) {
@@ -122,24 +122,32 @@ function clearTrip() { S.routes = []; S.to = null; S.pick = 0; document.body.cla
 
 // ---- driving ----
 function drive(demo) {
-  S.track = new Track(S.routes[S.pick]); S.demo = demo; S.car = demo ? new Car(S.track) : null; S.said = ''; S.times = 1;
+  S.track = new Track(S.routes[S.pick]); S.glide = demo ? new Glide(S.track) : null; S.said = ''; S.times = 1;
   document.body.classList.add('driving'); $('#panel').hidden = true; $('#drive').hidden = false; $('#faster').hidden = !demo; $('#faster').textContent = '1x'; origin.remove(); draw();
-  puck ||= marker('puck', PUCK); const p = S.track.point(0); puck.setLngLat(p.at).setRotation(p.heading).addTo(map); hud(0);
+  puck ||= marker('puck', PUCK); const p = demo ? S.glide.pose() : S.track.point(0); puck.setLngLat(p.at).setRotation(p.heading).addTo(map); hud(0);
   map.jumpTo({ ...cam(p), zoom: 15 }); map.easeTo({ ...cam(p), duration: 1200 });
-  if (demo) { let last = performance.now(), start = last; const loop = now => { frame = requestAnimationFrame(loop); const dt = Math.min(.1, (now - last) / 1000); last = now; if (now - start < 1250) return;
-    const q = S.car.tick(dt, S.times); follow(q, S.car.mph); }; frame = requestAnimationFrame(loop); }
+  if (demo) roll();
   else S.watch = navigator.geolocation.watchPosition(onFix, () => toast('Location is off'), { enableHighAccuracy: true, maximumAge: 1000 });
 }
-function cam(p) { return { center: p.at, bearing: p.heading, pitch: 60, zoom: phone() ? 16.2 : 16.7, padding: { top: Math.round(innerHeight * .42), bottom: 0, left: 0, right: 0 } }; }
-let turnTo = null;
-function follow(p, mph) {
-  turnTo = turnTo === null ? p.heading : turnTo + (((p.heading - turnTo + 540) % 360) - 180) * .08;
-  puck.setLngLat(p.at).setRotation(p.heading); map.jumpTo({ ...cam(p), bearing: turnTo }); hud(mph);
+function cam(p) { return { center: p.at, bearing: p.bearing ?? p.heading, pitch: 60, zoom: phone() ? 16.2 : 16.7, padding: { top: Math.round(innerHeight * .42), bottom: 0, left: 0, right: 0 } }; }
+// Demo drive, once per screen frame. It waits for the opening zoom to land.
+function roll() {
+  let last = 0, landed = false;
+  const loop = now => { if (follow(S.glide.advance(landed ? Math.min(.1, (now - last) / 1000) : 0), landed).done) return; landed ||= !map.isMoving(); last = now; frame = requestAnimationFrame(loop); };
+  cancelAnimationFrame(frame); frame = requestAnimationFrame(loop);
 }
+function follow(p, move = true) { if (move) { map.jumpTo(cam(p)); puck.setLngLat(p.at).setRotation(p.heading); hud(p.mph); } return p; }
+// For filming and tests: hold the running demo drive at exactly t seconds and get back where everything is. null lets it run again.
+window.__sparkGpsSetTime = t => {
+  if (!S.glide) return null; cancelAnimationFrame(frame); map.stop();
+  if (t === null) { roll(); return null; }
+  if (!(Number.isFinite(t) && t >= 0)) throw new RangeError('the demo time is a number of seconds, 0 or more');
+  return follow(S.glide.seek(t));
+};
 function onFix(g) {
   const at = [g.coords.longitude, g.coords.latitude], mph = (g.coords.speed || 0) * 2.23694; S.me = { name: 'Your location', lat: at[1], lon: at[0] };
   if (!S.track.fix(at, g.coords.accuracy)) return reroute(at);
-  const p = S.track.off ? { at, heading: g.coords.heading ?? turnTo ?? 0 } : S.track.point(S.track.at); puck.setLngLat(p.at).setRotation(p.heading); map.easeTo({ ...cam(p), duration: 900, easing: t => t }); hud(mph);
+  const p = S.track.off ? { at, heading: g.coords.heading ?? 0 } : S.track.point(S.track.at); puck.setLngLat(p.at).setRotation(p.heading); map.easeTo({ ...cam(p), duration: 900, easing: t => t }); hud(mph);
 }
 async function reroute(at) {
   if (S.rerouting) return; S.rerouting = true; toast('Finding a new route');
@@ -151,22 +159,20 @@ function hud(mph) {
   const s = S.track.status(), set = (q, v) => { const e = $(q); if (e.textContent !== v) e.textContent = v; };
   if (hud.step !== s.step) { hud.step = s.step; $('#turnicon').innerHTML = TURN[s.step.turn] || TURN.straight; set('#turntext', s.step.text); }
   set('#turndist', s.arrived ? 'Arrived' : s.toTurn < 12 ? 'Now' : feet(s.toTurn)); set('#mph', String(Math.round(mph)));
-  if (hud.then !== s.then) { hud.then = s.then; $('#then').hidden = !s.then; if (s.then) $('#then').innerHTML = 'Then ' + (TURN[s.then.turn] || TURN.straight) + esc(s.then.name || s.then.text); }
-  $('#then').style.top = $('#turn').offsetTop + $('#turn').offsetHeight + 8 + 'px';
+  if (hud.then !== s.then || hud.wide !== innerWidth) { hud.then = s.then; hud.wide = innerWidth; $('#then').hidden = !s.then; if (s.then) $('#then').innerHTML = 'Then ' + (TURN[s.then.turn] || TURN.straight) + esc(s.then.name || s.then.text); $('#then').style.top = $('#turn').offsetTop + $('#turn').offsetHeight + 8 + 'px'; }
   $('#limit').hidden = !s.limit; if (s.limit) { set('#limit b', String(s.limit)); $('#limit').classList.toggle('over', mph > s.limit + 5); }
   set('#mins', s.arrived ? 'You made it' : minutes(s.seconds)); set('#rest', s.arrived ? esc(S.to.name) : `${miles(s.left)} · ${clock(s.seconds)}`);
   const call = s.arrived ? 'You have arrived' : s.toTurn < 40 ? s.step.text : s.toTurn < 420 && s.toTurn > 200 ? 'In ' + feet(s.toTurn).replace('ft', 'feet').replace('mi', 'miles') + ', ' + s.step.text : '';
   const key = s.step.index + (s.toTurn < 40 ? 'now' : 'soon'); if (call && key !== S.said) { S.said = key; speak(call); }
-  if (s.arrived && S.car) { cancelAnimationFrame(frame); }
 }
 function endDrive() {
-  if (!S.track) return; cancelAnimationFrame(frame); if (S.watch !== null) navigator.geolocation.clearWatch(S.watch); S.watch = null; S.track = S.car = null; hud.step = hud.then = null; turnTo = null;
+  if (!S.track) return; cancelAnimationFrame(frame); if (S.watch !== null) navigator.geolocation.clearWatch(S.watch); S.watch = null; S.track = S.glide = null; hud.step = hud.then = null;
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   document.body.classList.remove('driving'); $('#drive').hidden = true; $('#panel').hidden = false; puck.remove(); if (S.from) origin.setLngLat([S.from.lon, S.from.lat]).addTo(map);
   map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 }); draw(); if (S.routes.length) { card(); fit(); }
 }
 $('#end').onclick = endDrive;
-$('#faster').onclick = () => { S.times = { 1: 4, 4: 10, 10: 1 }[S.times]; $('#faster').textContent = S.times + 'x'; };
+$('#faster').onclick = () => { S.times = { 1: 4, 4: 10, 10: 1 }[S.times]; $('#faster').textContent = S.times + 'x'; S.glide.speed(S.times); };
 // Spoken turns use a voice that is stored on this device; voices that need the internet are skipped.
 function speak(t) { if (!S.voice || !('speechSynthesis' in window)) return; const v = speechSynthesis.getVoices().filter(x => x.localService && x.lang.startsWith('en')); if (!v.length) return; const u = new SpeechSynthesisUtterance(t); u.voice = v.find(x => x.default) || v[0]; speechSynthesis.cancel(); speechSynthesis.speak(u); }
 function voiceButton() { $('#voice').innerHTML = S.voice ? ICON.sound : ICON.mute; $('#voice').setAttribute('aria-pressed', S.voice); }

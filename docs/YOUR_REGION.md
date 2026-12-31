@@ -20,7 +20,15 @@ Good up to about the size of San Francisco or Seattle. Save the two [Overpass](h
 python3 tools/build_city.py my-city roads.json places.json maps/my-city.graph.json.gz "My City" SOUTH WEST NORTH EAST
 ```
 
-Name the map file `maps/my-city.pmtiles` and restart. The city shows up as a new button. No config needed.
+Name the map file `maps/my-city.pmtiles`. The two files must have the same name, in small letters, digits and dashes. Then check them:
+
+```bash
+python3 scripts/pack_status.py
+```
+
+It says `OK` or lists what to fix: a missing half, a download that was cut short, a map smaller than the streets, a city where a test trip fails. Restart, and the city shows up as a new button, with trips starting near its middle. No config needed. Keep the box for the map a little bigger than the box for the streets.
+
+Your own packs stay out of git. If you share one, keep the credit "© OpenStreetMap contributors" with it; the data is under the [ODbL](https://www.openstreetmap.org/copyright).
 
 ## 2b. A state or more: Valhalla or OSRM
 

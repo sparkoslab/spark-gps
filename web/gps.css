@@ -49,5 +49,6 @@ dialog { border: 0; color: inherit; width: min(430px, calc(100vw - 32px)); paddi
   #trip { margin-top: auto; max-height: 62dvh; } #options .t { width: 76px; font-size: 18px; } #options button { gap: 6px; } #private { top: auto; right: auto; left: 10px; bottom: calc(30px + env(safe-area-inset-bottom)); } body.trip #private, body.trip #tools { display: none; }
   #turn { left: 10px; right: 10px; width: auto; padding: 15px 16px; gap: 14px; top: calc(10px + env(safe-area-inset-top)); } #turnicon svg { width: 54px; height: 54px; } #turndist { font-size: 31px; } #turntext { font-size: 17px; }
   #then { left: 10px; } #speed { left: 10px; bottom: calc(104px + env(safe-area-inset-bottom)); } #eta { bottom: calc(12px + env(safe-area-inset-bottom)); padding-left: 16px; } #end { padding: 0 16px; }
-  body.driving .maplibregl-ctrl-attrib { display: none; }
+  body.trip .maplibregl-ctrl-bottom-right { top: env(safe-area-inset-top); bottom: auto; }
+  body.driving .maplibregl-ctrl-bottom-right { top: auto; bottom: calc(100px + env(safe-area-inset-bottom)); }
 }

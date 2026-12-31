@@ -12,6 +12,7 @@ import threading
 from pathlib import Path
 
 from spark_gps import engines, web
+from spark_gps.geo import meters
 from spark_gps.router import Graph, NoRoute
 from spark_gps.search import PlaceIndex
 
@@ -63,7 +64,7 @@ class Gps:
             g, _ = self.city(k)
             s, w, n, e = g.bbox
             out.append({"key": k, "name": g.name, "tiles": "maps/%s.pmtiles" % k, "bbox": g.bbox, "view": d.get("view", [(s + n) / 2, (w + e) / 2, 12]),
-                        "start": d.get("start"), "try": [{"name": a, "detail": "", "lat": b, "lon": c} for a, b, c in d.get("try", [])]})
+                        "start": d.get("start") or middle(g), "try": [{"name": a, "detail": "", "lat": b, "lon": c} for a, b, c in d.get("try", [])]})
         return {"cities": out, "router": self.config["router"]["engine"], "search": self.config["search"]["engine"]}
 
     def search(self, r):
@@ -114,6 +115,13 @@ class Gps:
             return fn(*a)
         except engines.EngineError as e:
             raise web.Error(502, str(e)) from None
+
+
+def middle(g):
+    """Where trips start in a city you added yourself: the known place nearest the middle of its map."""
+    s, w, n, e = g.bbox
+    p = min(g.places, key=lambda p: meters((p[2], p[3]), ((s + n) / 2, (w + e) / 2)), default=None)
+    return p and {"name": p[0], "detail": "Demo start", "lat": p[2], "lon": p[3]}
 
 
 def point(p):
