@@ -52,3 +52,8 @@ dialog { border: 0; color: inherit; width: min(430px, calc(100vw - 32px)); paddi
   body.trip .maplibregl-ctrl-bottom-right { top: env(safe-area-inset-top); bottom: auto; }
   body.driving .maplibregl-ctrl-bottom-right { top: auto; bottom: calc(100px + env(safe-area-inset-bottom)); }
 }
+
+/* what it learned about your pace */
+dialog .line { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; padding-top: 16px; border-top: 1px solid rgba(206,229,244,.12); font-size: 16px; } dialog .line + p { margin-top: 8px; } #clearlearn { margin-top: 14px; }
+#pace table { width: 100%; margin-top: 12px; border-collapse: collapse; font-size: clamp(11.5px, 3.3vw, 13px); } #pace th { color: var(--dim); font-weight: 500; text-align: left; } #pace :is(th, td) { white-space: nowrap; padding: 5px 8px 5px 0; border-bottom: 1px solid rgba(206,229,244,.08); } #pace :is(th, td):nth-child(n + 3) { text-align: right; } #pace :is(th, td):last-child { padding-right: 0; }
+#trip .fit { margin: -2px 2px 12px; font-size: 13px; }

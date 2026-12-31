@@ -11,6 +11,7 @@ import math
 import time
 from collections import defaultdict
 
+from .eta_learn import road
 from .geo import bearing, meters, project, turn_angle
 
 CELL = 0.0025          # snapping grid, about 900 ft
@@ -142,13 +143,22 @@ class Graph:
         return c
 
     # ---- the search ----
-    def path(self, start, goal, avoid_highways=False, dearer=None):
+    def path(self, start, goal, avoid_highways=False, dearer=None, pace=None):
         _, s_seg, s_at, _ = start
         _, g_seg, g_at, g_pt = goal
         s_len, g_len = (max(0.1, sum(meters(a, b) for a, b in zip(self.lines[i], self.lines[i][1:]))) for i in (s_seg, g_seg))
 
+        slow = [pace[road(k)] for k in self.classes] if pace else None          # how much longer this driver takes on each kind of street
+        top = TOP_SPEED / min(1, *slow) if pace else TOP_SPEED                  # and the fastest that can make anything
+
+        def corner(e, nxt):
+            c = self.turn_cost(e, nxt)
+            return c * slow[self.segs[nxt >> 1][3]] if slow else c
+
         def price(e):
             c = self.secs[e >> 1]
+            if slow:
+                c *= slow[self.segs[e >> 1][3]]
             if avoid_highways and self.kind(e) in ("motorway", "motorway_link", "trunk"):
                 c *= 8
             return c * dearer.get(e >> 1, 1.0) if dearer else c
@@ -167,7 +177,7 @@ class Graph:
             if e in goal_share and share >= 1 - goal_share[e]:           # the goal is ahead on the same street
                 return [e]
             cost[e] = price(e) * share
-            h = meters(self.nodes[self.ends(e)[1]], g_pt) / TOP_SPEED
+            h = meters(self.nodes[self.ends(e)[1]], g_pt) / top
             heapq.heappush(heap, (cost[e] + h, n, e, False))
             n += 1
         done = set()
@@ -188,7 +198,7 @@ class Graph:
                     continue
                 if not self.allowed(e, nxt, node):
                     continue
-                c = cost[e] + self.turn_cost(e, nxt)
+                c = cost[e] + corner(e, nxt)
                 if nxt in goal_share:
                     g = c + price(nxt) * goal_share[nxt]
                     key = ("goal", nxt)
@@ -201,15 +211,16 @@ class Graph:
                 if nxt not in done and c < cost.get(nxt, 1e18):
                     cost[nxt] = c
                     came[nxt] = e
-                    h = meters(self.nodes[self.ends(nxt)[1]], g_pt) / TOP_SPEED
+                    h = meters(self.nodes[self.ends(nxt)[1]], g_pt) / top
                     heapq.heappush(heap, (c + h, n, nxt, False))
                     n += 1
         raise NoRoute("No way to drive there on this map.")
 
-    def routes(self, points, avoid_highways=False, alternates=2):
-        """points = [(lat, lon), ...]. Returns the best route, then up to `alternates` that are really different."""
+    def routes(self, points, avoid_highways=False, alternates=2, pace=None):
+        """points = [(lat, lon), ...]. Returns the best route, then up to `alternates` that are really different.
+        pace: from eta_learn, to choose by how fast this driver is. The times that come back are always the map's."""
         snaps = [self.snap(p) for p in points]
-        legs = [self._edges(a, b, avoid_highways) for a, b in zip(snaps, snaps[1:])]
+        legs = [self._edges(a, b, avoid_highways, None, pace) for a, b in zip(snaps, snaps[1:])]
         out = [self._describe(snaps, legs)]
         if len(points) == 2:
             dearer, began = {}, time.monotonic()
@@ -219,7 +230,7 @@ class Graph:
                 for e in legs[0]:
                     dearer[e >> 1] = dearer.get(e >> 1, 1.0) * 1.45
                 try:
-                    legs = [self._edges(snaps[0], snaps[1], avoid_highways, dearer)]
+                    legs = [self._edges(snaps[0], snaps[1], avoid_highways, dearer, pace)]
                 except NoRoute:
                     break
                 r = self._describe(snaps, legs)
@@ -238,12 +249,12 @@ class Graph:
         total = sum(self.segs[i][2] for i in used) or 1
         return sum(self.segs[i][2] for i in used & o) / total
 
-    def _edges(self, a, b, avoid_highways=False, dearer=None):
-        return [e[1] if isinstance(e, tuple) else e for e in self.path(a, b, avoid_highways, dearer)]
+    def _edges(self, a, b, avoid_highways=False, dearer=None, pace=None):
+        return [e[1] if isinstance(e, tuple) else e for e in self.path(a, b, avoid_highways, dearer, pace)]
 
     # ---- edges -> a line on the map and spoken steps ----
     def _describe(self, snaps, legs):
-        coords, steps, limits, seconds, seg_ids = [], [], [], 0.0, []
+        coords, steps, limits, roads, seconds, seg_ids = [], [], [], [], 0.0, []
         for k, edges in enumerate(legs):
             a, b = snaps[k], snaps[k + 1]
             marks = []                                   # where each edge starts in coords
@@ -260,9 +271,12 @@ class Graph:
                 marks[-1] = min(marks[-1], len(coords) - 1)
                 length = sum(meters(p, q) for p, q in zip(pts, pts[1:]))
                 full = max(0.1, self.segs[e >> 1][2] / 10)
-                seconds += self.secs[e >> 1] * min(1, length / full)
-                if i:
-                    seconds += self.turn_cost(edges[i - 1], e)
+                took = self.secs[e >> 1] * min(1, length / full) + (self.turn_cost(edges[i - 1], e) if i else 0)
+                seconds += took
+                r = road(self.kind(e))
+                if not roads or roads[-1][1] != r:
+                    roads.append([marks[-1], r, 0])          # where a kind of road starts, and how long all of it takes
+                roads[-1][2] += took
                 lim = self.segs[e >> 1][7]
                 if not limits or limits[-1][1] != lim:
                     limits.append([marks[-1], lim])
@@ -279,7 +293,7 @@ class Graph:
             main[self.strings[self.segs[i][4]] or self.strings[self.segs[i][5]]] += self.segs[i][2]
         main.pop("", None)
         return {"engine": "builtin", "distance_m": round(along[-1], 1), "duration_s": round(seconds), "coords": coords, "steps": steps,
-                "limits": limits, "via": max(main, key=main.get) if main else "", "_segs": seg_ids}
+                "limits": limits, "roads": roads, "via": max(main, key=main.get) if main else "", "_segs": seg_ids}
 
     @staticmethod
     def _cut(pts, start, end):

@@ -27,9 +27,33 @@ Open <http://localhost:8332>, pick a place and press **Demo drive**. Python 3.9 
 - New directions when you leave the route
 - A demo drive that glides through corners, at whatever rate your screen draws
 - A counter that shows how many requests went to the outside. It should say 0.
+- Times that fit how you drive, if you switch that on
 - Voice, off until you turn it on, and only with voices that are stored on your device
 
-Your saved places stay in your browser. The server keeps no history at all.
+Your saved places stay in your browser. The server keeps no history, unless you switch on what comes next.
+
+## Times that fit you
+
+The map knows the speed limit. It doesn't know your morning commute. Click **Nothing left this computer** and switch on **Learn my pace**, and Spark GPS compares how long your real drives take with what the map said. Later times, and which route counts as fastest, follow from that. It is off until you switch it on.
+
+To see it with four weeks of made-up drives, which stay in memory and leave your own history alone:
+
+```bash
+python3 server.py --demo
+```
+
+![What it learned from made-up drives](docs/pace.jpg)
+
+**What it writes down:** one line for each kind of road (highway, main road, side street) at each time of day (weekday morning, midday and evening, weekend day, night), with miles, the map's time and your time added up. **No places, no dates and no list of trips.** The file is `~/.spark-os/gps_history.db`, on the computer that runs Spark GPS, readable only by your user account. It is made when you switch this on. **Clear what it learned** empties it and overwrites what was there.
+
+How it counts:
+
+- Only real drives with **Start** count, not the demo drive. A stop of more than three minutes is left out, a red light isn't.
+- One short trip changes little. After about ten minutes on a kind of road at a time of day, your own driving counts as much as the guess.
+- Old driving fades: ten newer hours on the same line cut its weight in half.
+- With Valhalla or OSRM it learns one pace for all roads, because their answers don't say which part is which kind.
+- Everybody who uses this server shares one pace. The time of day is the server's clock.
+- It is an average, not traffic. It can't know about today's accident.
 
 ## Your own area
 
@@ -47,7 +71,8 @@ While a demo drive is on, `__sparkGpsSetTime(12.5)` in the browser console holds
 
 ## What it can't do
 
-- It knows nothing about traffic, closed roads or red lights, so real trips take longer than it says.
+- It knows nothing about traffic, closed roads or red lights, so real trips take longer than it says, until it has learned your pace.
+- Learning has been tested with simulated location fixes, not on the road.
 - The demo cities find landmarks, streets and corners, not house numbers. That needs Photon.
 - We compared eight demo trips with a public OSRM server. Seven matched within about 5% in miles and 11% in minutes. One was 8.1 miles where OSRM found 6.5.
 - Browsers only share your location with `localhost` or an `https` address. To drive with it on a phone, put it behind your own https address.

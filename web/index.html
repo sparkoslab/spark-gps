@@ -52,7 +52,11 @@
   <div class="row"><h2 class="grow">What this page talks to</h2><button id="aboutx" class="round" aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="big num"><b id="outside">0</b><span>requests to other servers</span></div>
   <p class="dim"><span id="local" class="num"></span> The map, fonts, search and directions all came from the server you started. The browser is told to block anything else.</p>
-  <p class="dim">Your trips are not written down. Places you save stay in this browser.</p>
+  <div class="line"><b>Learn my pace</b><button class="toggle" role="switch" id="learn" aria-checked="false" aria-label="Learn my pace"></button></div>
+  <p class="dim" id="learnsays"></p>
+  <div id="pace"></div>
+  <button id="clearlearn" class="danger" hidden>Clear what it learned</button>
+  <p class="dim">Places you save stay in this browser.</p>
   <button id="forget" class="danger">Forget saved places</button>
   <p class="fine dim">Map data © OpenStreetMap contributors. Demo times leave out traffic.</p>
 </dialog>

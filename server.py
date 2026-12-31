@@ -3,15 +3,18 @@
 
     python3 server.py            open http://localhost:8332
     python3 server.py --lan      also usable from other devices on your home network, with a key
+    python3 server.py --demo     with made-up trips, to see what learning your pace does
 
 Nothing is looked up online. The two demo cities are in maps/. For your own area see docs/YOUR_REGION.md."""
 import json
 import math
+import os
+import sqlite3
 import sys
 import threading
 from pathlib import Path
 
-from spark_gps import engines, web
+from spark_gps import engines, eta_learn, web
 from spark_gps.geo import meters
 from spark_gps.router import Graph, NoRoute
 from spark_gps.search import PlaceIndex
@@ -25,7 +28,8 @@ DEMO = {"san-francisco": {"view": [37.7815, -122.4180, 12.4], "start": {"name": 
 
 
 class Gps:
-    def __init__(self, config):
+    def __init__(self, config, learner=None, demo=False):
+        self.learner, self.demo = learner or eta_learn.Learner(), demo
         self.config = {**DEFAULTS, **config}
         for part in ("router", "search"):
             self.config[part] = {**DEFAULTS[part], **(self.config[part] or {})}
@@ -65,7 +69,7 @@ class Gps:
             s, w, n, e = g.bbox
             out.append({"key": k, "name": g.name, "tiles": "maps/%s.pmtiles" % k, "bbox": g.bbox, "view": d.get("view", [(s + n) / 2, (w + e) / 2, 12]),
                         "start": d.get("start") or middle(g), "try": [{"name": a, "detail": "", "lat": b, "lon": c} for a, b, c in d.get("try", [])]})
-        return {"cities": out, "router": self.config["router"]["engine"], "search": self.config["search"]["engine"]}
+        return {"cities": out, "router": self.config["router"]["engine"], "search": self.config["search"]["engine"], "learn": self.learned(None)}
 
     def search(self, r):
         text = (r.arg("q") or "").strip()[:120]
@@ -100,14 +104,59 @@ class Gps:
         avoid = bool(r.body.get("avoid_highways"))
         eng = self.config["router"]
         if eng["engine"] != "builtin":
-            return {"routes": self.outside(engines.ROUTERS[eng["engine"]], eng["url"], pts, avoid)}
+            routes = self.outside(engines.ROUTERS[eng["engine"]], eng["url"], pts, avoid)
+            for r in routes:
+                r["roads"] = [[0, eta_learn.ANY, r["duration_s"]]]
+            return {"routes": self.fit(routes, self.pace(), avoid)}
         g = self.city(self.builtin(r.body.get("city")))[0]
         if not all(g.inside(p) for p in pts):
             raise web.Error(422, "That spot is outside the %s demo map." % g.name)
         try:
-            return {"routes": g.routes(pts, avoid)}
+            pace = self.pace()
+            return {"routes": self.fit(g.routes(pts, avoid, pace=pace), pace, avoid)}
         except NoRoute as e:
             raise web.Error(422, str(e)) from None
+
+    # ---- your own pace, when that is switched on ----
+    def pace(self):
+        try:
+            return self.learner.pace(self.config["router"]["engine"])
+        except sqlite3.Error:                                # a broken history must not cost anybody their directions; the page says what's wrong
+            return None
+
+    @staticmethod
+    def fit(routes, pace, avoid):
+        if pace:
+            for r in routes:
+                r["map_s"], r["duration_s"] = r["duration_s"], round(sum(s * pace[road] for _, road, s in r["roads"]))
+            if not avoid:                                    # with "avoid highways" the first one is the one that avoids them best
+                routes.sort(key=lambda r: r["duration_s"])
+        return routes
+
+    def learned(self, _):
+        try:
+            return {"demo": self.demo, "trouble": "", **self.learner.state(self.config["router"]["engine"])}
+        except sqlite3.Error as e:
+            return {"demo": self.demo, "trouble": "The history can't be read (%s). It is in %s" % (e, self.learner.path), "on": False, "meters": 0, "rows": []}
+
+    def learn(self, r):
+        do = {"on": lambda: self.learner.switch(True), "off": lambda: self.learner.switch(False), "clear": self.learner.clear}.get(str(r.body.get("do")))
+        if not do:
+            raise web.Error(400, "do is on, off or clear")
+        self.careful(do)
+        return self.learned(None)
+
+    def drove(self, r):
+        spans = r.body.get("spans")
+        if not isinstance(spans, list) or not all(isinstance(s, list) and len(s) == 4 and isinstance(s[0], str) for s in spans):
+            raise web.Error(400, "spans is a list of [road, meters, planned seconds, seconds]")
+        return {"counted": self.careful(lambda: self.learner.add(self.config["router"]["engine"], spans))}
+
+    def careful(self, do):
+        try:
+            return do()
+        except (sqlite3.Error, OSError) as e:
+            raise web.Error(500, "The history can't be used (%s). It is in %s" % (e, self.learner.path)) from None
 
     @staticmethod
     def outside(fn, *a):
@@ -134,20 +183,24 @@ def point(p):
     return lat, lon
 
 
-def build(config=None):
+def build(config=None, learner=None, demo=False):
+    """Without a learner, nothing about your driving is read or kept."""
     if config is None:
         f = ROOT / "config.json"
         try:
             config = json.loads(f.read_text()) if f.exists() else {}
         except ValueError as e:
             raise SystemExit("config.json is not valid JSON: %s" % e) from None
-    gps = Gps(config)
+    gps = Gps(config, learner, demo)
     app = web.App("Spark GPS", ROOT / "web")
     app.folder("/maps/", ROOT / "maps")
     app.route("GET", "/api/info", gps.info)
     app.route("GET", "/api/search", gps.search)
     app.route("GET", "/api/where", gps.where)
     app.route("POST", "/api/route", gps.route)
+    app.route("GET", "/api/learn", gps.learned)
+    app.route("POST", "/api/learn", gps.learn)
+    app.route("POST", "/api/drove", gps.drove)
     return app
 
 
@@ -155,8 +208,11 @@ def main():
     if sys.version_info < (3, 9):
         raise SystemExit("Spark GPS needs Python 3.9 or newer")
     p = web.add_arguments(web.argparse.ArgumentParser(description="Private maps and directions on your own computer"), 8332)
+    p.add_argument("--demo", action="store_true", help="show made-up learned times; your own history is not read or changed")
     args = p.parse_args()
-    web.serve(web.start(build(), args, ROOT / "data"))
+    home = Path(os.environ.get("SPARK_OS_FOLDER") or "~/.spark-os").expanduser()
+    learner = eta_learn.demo() if args.demo else eta_learn.Learner(home / "gps_history.db")
+    web.serve(web.start(build(None, learner, args.demo), args, ROOT / "data"))
 
 
 if __name__ == "__main__":

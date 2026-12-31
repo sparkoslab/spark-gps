@@ -51,6 +51,27 @@ export class Track {
   }
 }
 
+// How long each kind of road really took, for the pace the server can learn. It holds sums, not positions.
+const PARKED = 180;      // seconds longer than planned for one short piece: no red light takes that long, so you stopped somewhere
+export class Recorder {
+  constructor(track) {
+    const r = track.route.roads || []; this.mark = null; this.sums = {}; this.since = 0;
+    this.runs = r.map(([i, road, s], n) => ({ from: track.along[i], to: n + 1 < r.length ? track.along[r[n + 1][0]] : track.total, road, s })).filter(x => x.to > x.from);
+  }
+  // `m` meters along the route at `t` seconds
+  fix(m, t) {
+    const k = this.mark; if (!k) { this.mark = { m, t }; return; }
+    if (m - k.m < 15) return;                              // GPS wobbles that much while you stand still
+    this.mark = { m, t };
+    const parts = this.runs.map(x => { const d = Math.min(m, x.to) - Math.max(k.m, x.from); return { road: x.road, d, s: x.s * d / (x.to - x.from) }; }).filter(x => x.d > 0);
+    const plan = parts.reduce((n, x) => n + x.s, 0), took = t - k.t; if (!plan || (m - k.m) / took > 70 || took <= 0 || took - plan > PARKED) return;      // 70 m/s is a GPS jump
+    this.since += took;
+    for (const x of parts) { const o = this.sums[x.road] ||= [0, 0, 0]; o[0] += x.d; o[1] += x.s; o[2] += took * x.s / plan; }
+  }
+  // the sums so far, and start again
+  take() { const out = Object.entries(this.sums).map(([road, n]) => [road, ...n.map(x => Math.round(x * 10) / 10)]); this.sums = {}; this.since = 0; return out; }
+}
+
 export const feet = m => { const f = m * 3.28084; return f < 950 ? Math.max(0, Math.round(f / 50) * 50) + ' ft' : miles(m); };
 export const miles = m => { const x = m / 1609.344; return (x < 10 ? x.toFixed(1) : Math.round(x)) + ' mi'; };
 export const minutes = s => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' hr ' + m % 60 + ' min'; };

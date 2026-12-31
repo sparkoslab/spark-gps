@@ -1,7 +1,7 @@
 import * as maplibre from './vendor/maplibre-gl.mjs';
 import { mapStyle } from './style.js';
 import { TURN } from './turns.js';
-import { Track, Glide, feet, miles, minutes, clock } from './drive.js';
+import { Track, Glide, Recorder, feet, miles, minutes, clock } from './drive.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -14,7 +14,7 @@ const ICON = {
 };
 const PUCK = '<svg viewBox="0 0 54 54"><circle cx="27" cy="27" r="25" fill="rgba(80,215,255,.16)"/><path d="M27 7l14 35-14-7.500L13 42z" fill="#fff" stroke="#50d7ff" stroke-width="2.500" stroke-linejoin="round"/></svg>';
 
-const S = { info: null, city: null, from: null, to: null, routes: [], pick: 0, avoid: false, track: null, glide: null, times: 1, watch: null, voice: false, said: '', me: null };
+const S = { info: null, city: null, from: null, to: null, routes: [], pick: 0, avoid: false, track: null, glide: null, times: 1, watch: null, voice: false, said: '', me: null, learn: { on: false }, rec: null };
 let map, origin, flag, puck, frame = 0;
 
 async function api(path, body) {
@@ -100,10 +100,11 @@ async function plan() {
   document.body.classList.add('trip'); $('#browse').hidden = true; $('#trip').hidden = false; card(); draw(); fit();
 }
 function card() {
-  const best = Math.min(...S.routes.map(r => r.duration_s)), r = S.routes[S.pick], kept = saved().some(p => p.name === S.to.name && p.city === S.city.key);
+  const best = S.routes.reduce((n, o, i) => o.duration_s < S.routes[n].duration_s ? i : n, 0), r = S.routes[S.pick], kept = saved().some(p => p.name === S.to.name && p.city === S.city.key);
   $('#trip').innerHTML = `<div class="row"><div class="grow"><div class="to ell">${esc(S.to.name)}</div><div class="from ell">from ${esc(S.from.name)}</div></div>
     <button class="round" data-do="save" aria-pressed="${kept}" aria-label="Save place"${kept ? ' style="color:var(--ice)"' : ''}>${ICON.star}</button><button class="round" data-do="close" aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-    <div id="options">${S.routes.map((o, i) => `<button data-pick="${i}" aria-pressed="${i === S.pick}"><span class="t num">${minutes(o.duration_s)}</span><span class="v grow"><b class="ell" style="display:block">${o.via ? 'via ' + esc(o.via) : 'Route ' + (i + 1)}</b><span class="num">${miles(o.distance_m)} · arrive ${clock(o.duration_s)}</span></span>${o.duration_s === best && S.routes.length > 1 ? '<span class="pill ok plain">Fastest</span>' : ''}</button>`).join('')}</div>
+    <div id="options">${S.routes.map((o, i) => `<button data-pick="${i}" aria-pressed="${i === S.pick}"><span class="t num">${minutes(o.duration_s)}</span><span class="v grow"><b class="ell" style="display:block">${o.via ? 'via ' + esc(o.via) : 'Route ' + (i + 1)}</b><span class="num">${miles(o.distance_m)} · arrive ${clock(o.duration_s)}</span></span>${i === best && S.routes.length > 1 ? '<span class="pill ok plain">Fastest</span>' : ''}</button>`).join('')}</div>
+    ${r.map_s ? `<p class="fit dim">Times fit ${S.learn.demo ? 'made-up trips' : 'how you drive'}. The map alone says ${minutes(r.map_s)}.</p>` : ''}
     <div class="line"><span>Avoid highways</span><button class="toggle" role="switch" aria-checked="${S.avoid}" aria-label="Avoid highways" data-do="avoid"></button></div>
     <div class="go"><button data-do="demo"${S.me ? '' : ' class="primary"'}>Demo drive</button><button data-do="start"${S.me ? ' class="primary"' : ''}>Start</button></div>
     <div id="steps">${r.steps.map(s => `<div>${TURN[s.turn] || TURN.straight}<span>${esc(s.text)}</span>${s.length_m > 15 ? `<em class="num">${feet(s.length_m)}</em>` : ''}</div>`).join('')}</div>`;
@@ -126,6 +127,7 @@ function drive(demo) {
   document.body.classList.add('driving'); $('#panel').hidden = true; $('#drive').hidden = false; $('#faster').hidden = !demo; $('#faster').textContent = '1x'; origin.remove(); draw();
   puck ||= marker('puck', PUCK); const p = demo ? S.glide.pose() : S.track.point(0); puck.setLngLat(p.at).setRotation(p.heading).addTo(map); hud(0);
   map.jumpTo({ ...cam(p), zoom: 15 }); map.easeTo({ ...cam(p), duration: 1200 });
+  S.rec = !demo && S.learn.on ? new Recorder(S.track) : null;
   if (demo) roll();
   else S.watch = navigator.geolocation.watchPosition(onFix, () => toast('Location is off'), { enableHighAccuracy: true, maximumAge: 1000 });
 }
@@ -148,10 +150,17 @@ function onFix(g) {
   const at = [g.coords.longitude, g.coords.latitude], mph = (g.coords.speed || 0) * 2.23694; S.me = { name: 'Your location', lat: at[1], lon: at[0] };
   if (!S.track.fix(at, g.coords.accuracy)) return reroute(at);
   const p = S.track.off ? { at, heading: g.coords.heading ?? 0 } : S.track.point(S.track.at); puck.setLngLat(p.at).setRotation(p.heading); map.easeTo({ ...cam(p), duration: 900, easing: t => t }); hud(mph);
+  if (S.rec && !S.track.off) { S.rec.fix(S.track.at, g.timestamp / 1000); if (S.track.status().arrived) { tellDrive(); S.rec = null; } else if (S.rec.since > 600) tellDrive(); }
 }
+// To your own server, and only while learning is on. Every ten minutes too, so that a closed page loses little.
+function tellDrive() {
+  const spans = S.rec ? S.rec.take() : [];
+  if (spans.length) fetch('api/drove', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Spark': '1' }, body: JSON.stringify({ spans }) }).catch(() => { /* the drive matters more */ });
+}
+addEventListener('pagehide', tellDrive);
 async function reroute(at) {
   if (S.rerouting) return; S.rerouting = true; toast('Finding a new route');
-  try { S.from = { name: 'Your location', lat: at[1], lon: at[0] }; S.routes = (await api('api/route', { city: S.city.key, points: [S.from, S.to], avoid_highways: S.avoid })).routes; S.pick = 0; if (S.track) S.track = new Track(S.routes[0]); draw(); }
+  try { S.from = { name: 'Your location', lat: at[1], lon: at[0] }; S.routes = (await api('api/route', { city: S.city.key, points: [S.from, S.to], avoid_highways: S.avoid })).routes; S.pick = 0; if (S.track) { tellDrive(); S.track = new Track(S.routes[0]); if (S.rec) S.rec = new Recorder(S.track); } draw(); }
   catch (e) { toast(e.message); if (S.track) S.track.off = 0; }
   S.rerouting = false;
 }
@@ -166,7 +175,7 @@ function hud(mph) {
   const key = s.step.index + (s.toTurn < 40 ? 'now' : 'soon'); if (call && key !== S.said) { S.said = key; speak(call); }
 }
 function endDrive() {
-  if (!S.track) return; cancelAnimationFrame(frame); if (S.watch !== null) navigator.geolocation.clearWatch(S.watch); S.watch = null; S.track = S.glide = null; hud.step = hud.then = null;
+  if (!S.track) return; tellDrive(); S.rec = null; cancelAnimationFrame(frame); if (S.watch !== null) navigator.geolocation.clearWatch(S.watch); S.watch = null; S.track = S.glide = null; hud.step = hud.then = null;
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   document.body.classList.remove('driving'); $('#drive').hidden = true; $('#panel').hidden = false; puck.remove(); if (S.from) origin.setLngLat([S.from.lon, S.from.lat]).addTo(map);
   map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 }); draw(); if (S.routes.length) { card(); fit(); }
@@ -193,12 +202,20 @@ $('#tilt').onclick = () => { const on = map.getPitch() < 20; map.easeTo({ pitch:
 const hosts = {}; const count = e => { try { const u = new URL(e.name); if (u.protocol.startsWith('http')) hosts[u.host] = (hosts[u.host] || 0) + 1; } catch { /* not a web address */ } };
 performance.setResourceTimingBufferSize(5000); new PerformanceObserver(l => { l.getEntries().forEach(count); tell(); }).observe({ type: 'resource', buffered: true });
 function tell() { const out = Object.entries(hosts).filter(([h]) => h !== location.host).reduce((n, x) => n + x[1], 0); $('#outside').textContent = out; $('#local').textContent = `${hosts[location.host] || 0} requests went to ${location.host}.`; $('#private').className = 'pill ' + (out ? 'bad' : 'ok'); $('#private span').textContent = out ? out + ' requests left this computer' : 'Nothing left this computer'; }
-$('#private').onclick = () => { tell(); $('#about').showModal(); }; $('#aboutx').onclick = () => $('#about').close();
+$('#private').onclick = () => { tell(); $('#about').showModal(); api('api/learn').then(showLearn).catch(e => toast(e.message)); };
+function showLearn(d) {
+  S.learn = d; $('#learn').setAttribute('aria-checked', d.on); $('#clearlearn').hidden = !d.rows.length;
+  $('#learnsays').textContent = d.trouble || (d.demo ? 'These trips are made up and only in memory. ' : '') + (d.on ? 'It adds up how long you take on each kind of road, by time of day. It never writes down where or when you drove, and it stays on the computer Spark GPS runs on.' : 'Off. No drive is written down. Switched on, it learns how long you take on each kind of road, so the times fit you.');
+  $('#pace').innerHTML = d.rows.length ? `<table><thead><tr><th>Road</th><th>When</th><th>Speed</th><th>Than map</th></tr></thead><tbody>${d.rows.map(r => { const p = Math.round(r.longer * 100); return `<tr><td>${esc(r.road)}</td><td>${esc(r.when)}</td><td class="num">${Math.round(r.mps * 2.23694)} mph</td><td class="num">${p ? Math.abs(p) + '% ' + (p > 0 ? 'longer' : 'shorter') : 'the same'}</td></tr>`; }).join('')}</tbody></table><p class="fine dim num">Learned from ${miles(d.meters)}${d.on ? '' : '. Not used while it is off'}.</p>` : d.on ? '<p class="fine dim">Nothing learned yet. Real drives count, demo drives don’t.</p>' : '';
+}
+const learn = what => api('api/learn', { do: what }).then(d => { showLearn(d); if (S.to && !S.track) plan(); return d; }).catch(e => toast(e.message));
+$('#learn').onclick = () => learn(S.learn.on ? 'off' : 'on');
+$('#clearlearn').onclick = () => learn('clear').then(d => d && toast('Cleared')); $('#aboutx').onclick = () => $('#about').close();
 $('#forget').onclick = () => { localStorage.removeItem('places'); chips(); toast('Forgotten'); };
 
 voiceButton();
 api('api/info').then(d => {
-  S.info = d; $('#cities').hidden = d.cities.length < 2; $('#cities').innerHTML = d.cities.map(c => `<button type="button" data-key="${esc(c.key)}">${esc(c.name)}</button>`).join('');
+  S.info = d; S.learn = d.learn; $('#cities').hidden = d.cities.length < 2; $('#cities').innerHTML = d.cities.map(c => `<button type="button" data-key="${esc(c.key)}">${esc(c.name)}</button>`).join('');
   $('#cities').onclick = e => { const b = e.target.closest('button'); if (b) openCity(d.cities.find(c => c.key === b.dataset.key)); };
   openCity(d.cities[0]);
 }).catch(e => toast('Can’t reach the server: ' + e.message));

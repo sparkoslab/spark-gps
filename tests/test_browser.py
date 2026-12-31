@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import server
 from spark_gps import web
+from spark_gps.eta_learn import Learner, demo
 
 try:
     from playwright.sync_api import sync_playwright
@@ -41,6 +42,7 @@ class Page(unittest.TestCase):
         page.on("pageerror", lambda e: self.bad.append(str(e)))
         page.on("console", lambda m: self.bad.append(m.text) if m.type == "error" else None)
         page.on("request", lambda r: self.away.append(r.url) if r.url.startswith("http") and not r.url.startswith(self.url) else None)
+        page.on("requestfailed", lambda r: self.bad.append("%s %s" % (r.failure, r.url)) if r.failure != "net::ERR_ABORTED" else None)
         page.goto(self.url)
         self.until(page, "!!window.gpsMap && gpsMap.loaded()")
         self.addCleanup(ctx.close)
@@ -53,7 +55,9 @@ class Page(unittest.TestCase):
             page.wait_for_timeout(60)
 
     def clean(self):
-        self.assertEqual((self.bad, self.away), ([], []))
+        # The map cancels tiles it no longer needs, and now and then the browser words that as "Failed to fetch". A request that
+        # failed for any other reason is in the list under its own name, from open().
+        self.assertEqual(([b for b in self.bad if b != "map: Failed to fetch"], self.away), ([], []))
 
     def test_search_route_drive(self):
         p = self.open()
@@ -193,6 +197,117 @@ class Page(unittest.TestCase):
         self.assertEqual((end["done"], end["mph"], p.inner_text("#turndist")), (True, 0, "Arrived"))
         p.click("#end")
         self.assertIsNone(p.evaluate("__sparkGpsSetTime(1)"))
+        self.clean()
+
+    def serve(self, learner, is_demo=False):
+        """A server of its own, so what one test learns doesn't reach the others."""
+        srv = web.start(server.build({}, learner, is_demo), argparse.Namespace(port=0, lan=False, host_name=[]), ROOT / "data")
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(learner.close)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.url = "http://localhost:%d" % srv.server_address[1]
+
+    def test_the_recorder(self):
+        """Steady driving, a red light, a coffee stop, a GPS jump, and two kinds of road."""
+        p = self.open()
+        out = p.evaluate("""async () => {
+          const { Track, Recorder } = await import('./drive.js');
+          const c = Array.from({ length: 201 }, (_, i) => [-122.4, 37.7 + i * .0001]);            // about 2.2 km, straight north
+          const t = new Track({ coords: c, steps: [], duration_s: 200, roads: [[0, 'Main road', 100], [100, 'Highway', 50]] });
+          const half = t.along[100], run = marks => { const r = new Recorder(t); marks.forEach(([m, s]) => r.fix(m, s)); return Object.fromEntries(r.take().map(([k, ...v]) => [k, v])); };
+          const steady = []; for (let i = 0; i <= 100; i++) steady.push([t.total * i / 100, 2 * 150 * i / 100]);
+          return { half, steady: run(steady), light: run([[0, 0], [100, 10], [103, 40], [101, 60], [120, 72], [200, 80]]), coffee: run([[0, 0], [100, 10], [110, 900], [120, 1500], [200, 1510]]),
+            jump: run([[0, 0], [100, 10], [1100, 11], [1200, 20]]), one: run([[50, 5]]), back: run([[500, 0], [400, 10], [600, 20]]) };
+        }""")
+        half, near = out["half"], lambda got, want: [self.assertAlmostEqual(g, w, delta=max(.2, abs(w) * .02)) for g, w in zip(got, want)]
+        near(out["steady"]["Main road"], [half, 100, 150])           # 300 s at one speed: 150 on each half
+        near(out["steady"]["Highway"], [half, 50, 150])
+        near(out["light"]["Main road"], [200, 100 * 200 / half, 80])
+        near(out["coffee"]["Main road"], [180, 100 * 180 / half, 20])
+        self.assertAlmostEqual(out["jump"]["Main road"][0], 100 + half - 1100, delta=.2)          # the kilometer it jumped over is left out
+        self.assertAlmostEqual(out["jump"]["Highway"][0], 1200 - half, delta=.2)
+        self.assertEqual(out["one"], {})
+        near(out["back"]["Main road"], [100, 100 * 100 / half, 20])
+        self.clean()
+
+    def drive(self, p, slower=1.5):
+        """A real drive as the page sees it: location fixes along the chosen route, one every ten seconds."""
+        p.click("#locate")
+        p.click("#chips button >> nth=1")
+        p.wait_for_selector("#options button")
+        p.click("[data-do=start]")
+        self.until(p, "!!window.fixed")
+        return p.evaluate("""async slower => {
+          const { Track } = await import('./drive.js');
+          const ask = { city: 'san-francisco', points: [{ lat: 37.7952, lon: -122.3934 }, { lat: 37.8023, lon: -122.4058 }] };       // the same trip as on the page
+          const r = (await (await fetch('api/route', { method: 'POST', headers: { 'X-Spark': '1' }, body: JSON.stringify(ask) })).json()).routes[0], t = new Track(r), plan = r.map_s ?? r.duration_s, n = Math.ceil(plan * slower / 10); let now = Date.now();
+          for (let i = 0; i <= n; i++) { const at = t.place(t.total * i / n); window.fixed({ coords: { longitude: at[0], latitude: at[1], accuracy: 5, speed: 10, heading: 0 }, timestamp: now + i * 10000 }); }
+          return { plan, total: t.total };
+        }""", slower)
+
+    def learner_page(self, learner):
+        self.serve(learner)
+        p = self.open(permissions=["geolocation"], geolocation={"latitude": 37.7952, "longitude": -122.3934})
+        p.evaluate("() => { navigator.geolocation.watchPosition = fn => { window.fixed = fn; return 1; }; }")
+        return p
+
+    def test_a_real_drive_teaches_it(self):
+        learner = Learner()
+        p = self.learner_page(learner)
+        p.click("#private")
+        p.get_by_text("Off. No drive is written down.").wait_for()
+        p.click("#learn")
+        p.get_by_text("Nothing learned yet").wait_for()
+        p.click("#aboutx")
+        out = self.drive(p)
+        self.assertEqual(p.inner_text("#mins"), "You made it")
+        self.until(p, "fetch('api/learn').then(r => r.json()).then(d => d.rows.length > 0)")
+        state = learner.state("builtin")
+        self.assertAlmostEqual(state["meters"], out["total"], delta=out["total"] * .03)
+        for r in state["rows"]:
+            self.assertAlmostEqual(r["longer"], .5, delta=.12)
+        p.click("#end")
+        p.wait_for_timeout(200)
+        self.assertEqual(learner.state("builtin")["meters"], state["meters"])          # not counted twice
+        p.click("[data-do=avoid]")                           # any new plan now carries the learned times
+        p.get_by_text("Times fit how you drive").wait_for()
+        p.click("[data-do=close]")
+        p.click("#private")
+        p.wait_for_selector("#pace tbody tr")
+        self.assertIn("longer", p.inner_text("#pace"))
+        p.click("#clearlearn")
+        p.get_by_text("Nothing learned yet").wait_for()
+        self.assertEqual(learner.state("builtin")["rows"], [])
+        self.clean()
+
+    def test_a_drive_while_it_is_off_tells_nobody(self):
+        learner = Learner()
+        p, told = self.learner_page(learner), []
+        p.on("request", lambda r: told.append(r.url) if "drove" in r.url else None)
+        self.drive(p)
+        p.click("#end")
+        p.wait_for_timeout(300)
+        self.assertEqual((told, learner.db), ([], None))
+        self.clean()
+
+    def test_the_demo_drive_doesnt_count_and_made_up_trips_say_so(self):
+        learner = demo()
+        self.serve(learner, True)
+        p = self.trip(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        self.assertRegex(p.inner_text("#trip .fit"), r"^Times fit made-up trips\. The map alone says \d+ min\.$")
+        before = learner.state("builtin")
+        p.click("[data-do=demo]")
+        p.evaluate("__sparkGpsSetTime(1e9)")
+        p.click("#end")
+        p.click("[data-do=close]")
+        p.click("#private")
+        p.wait_for_selector("#pace tbody tr")
+        self.assertEqual((p.locator("#pace tbody tr").count(), learner.state("builtin")), (15, before))
+        self.assertIn("These trips are made up", p.inner_text("#learnsays"))
+        self.assertLessEqual(p.evaluate("document.querySelector('#about').scrollWidth - document.querySelector('#about').clientWidth"), 0)
+        p.click("#learn")
+        p.get_by_text("Not used while it is off").wait_for()
         self.clean()
 
     def test_map_credit_is_never_covered(self):
