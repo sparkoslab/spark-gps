@@ -54,6 +54,10 @@ class Answers(unittest.TestCase):
         r, d = call(self.port, "GET", path, **k)
         return r.status, d
 
+    def test_busy_port(self):
+        with self.assertRaisesRegex(SystemExit, "Can't use port %d .*--port 8332" % self.port):
+            web.start(server.build({}), argparse.Namespace(port=self.port, lan=False, host_name=[]), "")
+
     def test_info_and_search(self):
         code, d = self.get("/api/info")
         self.assertEqual((code, [c["name"] for c in json.loads(d)["cities"]]), (200, ["San Francisco", "Seattle"]))

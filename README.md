@@ -14,7 +14,7 @@ cd spark-gps
 python3 server.py
 ```
 
-Open <http://localhost:8332>, pick a place and press **Demo drive**. Python 3.9 or newer is all it needs.
+Open <http://localhost:8332>, pick a place and press **Demo drive**. Python 3.9 or newer is all it needs. If that port is taken, add `--port 18332`.
 
 ![Driving](docs/drive-desktop.jpg)
 
