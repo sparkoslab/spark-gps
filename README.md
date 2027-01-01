@@ -14,7 +14,9 @@ cd spark-gps
 python3 server.py
 ```
 
-Open <http://localhost:8332>, pick a place and press **Demo drive**. Python 3.9 or newer is all it needs. If that port is taken, add `--port 18332`.
+Open <http://localhost:8332>, pick a place and press **Demo drive**. Python 3.9 or newer and git are all it needs. If that port is taken, add `--port 18332`.
+
+> **Tried:** the demo, on a Mac (Python 3.9) and in a bare Linux container (Python 3.14), clicked through in Chromium and in WebKit, the engine Safari uses. **Not proven yet:** driving with it on a real road, a real phone, Windows.
 
 ![Driving](docs/drive-desktop.jpg)
 

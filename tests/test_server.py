@@ -57,6 +57,8 @@ class Answers(unittest.TestCase):
     def test_busy_port(self):
         with self.assertRaisesRegex(SystemExit, "Can't use port %d .*--port 8332" % self.port):
             web.start(server.build({}), argparse.Namespace(port=self.port, lan=False, host_name=[]), "")
+        with self.assertRaisesRegex(SystemExit, "Can't use port 99999 .*65535.*--port"):
+            web.start(server.build({}), argparse.Namespace(port=99999, lan=False, host_name=[]), "")
 
     def test_info_and_search(self):
         code, d = self.get("/api/info")

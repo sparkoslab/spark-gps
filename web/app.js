@@ -218,4 +218,4 @@ api('api/info').then(d => {
   S.info = d; S.learn = d.learn; $('#cities').hidden = d.cities.length < 2; $('#cities').innerHTML = d.cities.map(c => `<button type="button" data-key="${esc(c.key)}">${esc(c.name)}</button>`).join('');
   $('#cities').onclick = e => { const b = e.target.closest('button'); if (b) openCity(d.cities.find(c => c.key === b.dataset.key)); };
   openCity(d.cities[0]);
-}).catch(e => toast('Can’t reach the server: ' + e.message));
+}).catch(e => toast(/WebGL/i.test(e.message) ? 'This browser can’t draw the map: 3D graphics (WebGL 2) are off. Turn on graphics acceleration in its settings, or try another browser.' : 'Can’t reach the server: ' + e.message));
