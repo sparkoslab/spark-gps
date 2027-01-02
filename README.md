@@ -1,5 +1,7 @@
 # Spark GPS
 
+[![License: free for personal use](https://img.shields.io/badge/license-PolyForm_Noncommercial_1.0.0-blue)](LICENSE) [![Commercial use: paid license](https://img.shields.io/badge/commercial_use-paid_license-orange)](COMMERCIAL_LICENSE.md)
+
 Maps, search and turn-by-turn directions from your own computer. Nobody learns where you are or where you're going, because nothing is looked up online.
 
 **[Try it in your browser](https://sparkoslab.github.io/demo/gps/)**, nothing to install: search San Francisco or Seattle, compare routes and ride along with a pretend car.
@@ -91,4 +93,10 @@ The browser tests also need `pip install playwright` and `playwright install chr
 
 ## Thanks
 
-Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, under the ODbL. Map tiles from [Protomaps](https://protomaps.com), drawn by [MapLibre](https://maplibre.org). The code in this repo is MIT; the files in `web/vendor` and `web/fonts` keep their own terms.
+Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, under the ODbL. Map tiles from [Protomaps](https://protomaps.com), drawn by [MapLibre](https://maplibre.org). The files in `web/vendor` and `web/fonts` keep their own terms.
+
+## License
+
+**Free for personal use**: your home, your home lab, learning and hobby projects, under the [PolyForm Noncommercial License 1.0.0](LICENSE). **If you use it to make money, you need a paid license**: [what counts, and how to get one](COMMERCIAL_LICENSE.md).
+
+Everything up to commit [`217a2d7`](https://github.com/sparkoslab/spark-gps/tree/217a2d7) came out under MIT, and those copies stay MIT.

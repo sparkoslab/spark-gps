@@ -200,7 +200,7 @@ DIALOG = f"""<dialog id="demo" class="glass float" aria-labelledby="demoh">
   <h3>What it can't do</h3><p>It knows nothing about traffic, closed roads or red lights, and it finds streets and landmarks, not house numbers. It was never tested on a real road. Don't drive with it.</p>
   <h3>Use it without the internet</h3><p>This page loads map pieces as you look around. The installed app has the whole map on your own computer and works with the internet unplugged. It needs Python 3.9 or newer. If you like it, a star on GitHub helps other people find it.</p>
   <a class="btn primary" href="{REPO}#try-it-in-three-commands" target="_blank" rel="noopener">How to install it</a>
-  <p class="fine">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, under the <a href="maps/LICENSE.txt">Open Database License</a>. <a href="/">Spark OS Lab</a> · <a href="LICENSE.txt">MIT License</a> · <a href="vendor/LICENSES.txt">Parts by others</a></p>
+  <p class="fine">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, under the <a href="maps/LICENSE.txt">Open Database License</a>. <a href="/">Spark OS Lab</a> · <a href="LICENSE.txt">Free for personal use</a> · <a href="/licensing/">Commercial license</a> · <a href="vendor/LICENSES.txt">Parts by others</a></p>
 </dialog>
 <section id="nomap" class="glass float" role="alert" hidden><h2>No map here</h2><p></p><a class="btn primary" href="{REPO}" target="_blank" rel="noopener">See pictures of the app</a></section>
 """
@@ -272,7 +272,7 @@ def build(out):
     for f in ("card.jpg", "icon-180.png", *("open-%s.webp" % k for k in CITIES)):           # made by pictures.py
         shutil.copyfile(HERE / f, out / f)
 
-    note = "/* Made by tools/web_demo/build.py in %s. Don't edit this copy. MIT License. */\n" % REPO
+    note = "/* Made by tools/web_demo/build.py in %s. Don't edit this copy. Free for personal use: PolyForm Noncommercial 1.0.0. */\n" % REPO
     first, data = facts(files)
     (out / "first.js").write_text(note + first + (HERE / "first.js").read_text(encoding="utf-8"), encoding="utf-8")
     app = patched("app.js")
