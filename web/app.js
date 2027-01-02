@@ -95,7 +95,8 @@ async function go(place) {
   S.to = place; flag ||= marker('flag'); flag.setLngLat([place.lon, place.lat]).addTo(map); await plan();
 }
 async function plan() {
-  try { S.routes = (await api('api/route', { city: S.city.key, points: [S.from, S.to], avoid_highways: S.avoid })).routes; S.pick = 0; }
+  const to = S.to;
+  try { const { routes } = await api('api/route', { city: S.city.key, points: [S.from, to], avoid_highways: S.avoid }); if (S.to !== to) return; S.routes = routes; S.pick = 0; }
   catch (e) { toast(e.message); if (!S.routes.length) clearTrip(); return; }
   document.body.classList.add('trip'); $('#browse').hidden = true; $('#trip').hidden = false; card(); draw(); fit();
 }
@@ -170,7 +171,7 @@ function hud(mph) {
   set('#turndist', s.arrived ? 'Arrived' : s.toTurn < 12 ? 'Now' : feet(s.toTurn)); set('#mph', String(Math.round(mph)));
   if (hud.then !== s.then || hud.wide !== innerWidth) { hud.then = s.then; hud.wide = innerWidth; $('#then').hidden = !s.then; if (s.then) $('#then').innerHTML = 'Then ' + (TURN[s.then.turn] || TURN.straight) + esc(s.then.name || s.then.text); $('#then').style.top = $('#turn').offsetTop + $('#turn').offsetHeight + 8 + 'px'; }
   $('#limit').hidden = !s.limit; if (s.limit) { set('#limit b', String(s.limit)); $('#limit').classList.toggle('over', mph > s.limit + 5); }
-  set('#mins', s.arrived ? 'You made it' : minutes(s.seconds)); set('#rest', s.arrived ? esc(S.to.name) : `${miles(s.left)} · ${clock(s.seconds)}`);
+  $('#eta').classList.toggle('there', s.arrived); set('#mins', s.arrived ? 'You made it' : minutes(s.seconds)); set('#rest', s.arrived ? esc(S.to.name) : `${miles(s.left)} · ${clock(s.seconds)}`);
   const call = s.arrived ? 'You have arrived' : s.toTurn < 40 ? s.step.text : s.toTurn < 420 && s.toTurn > 200 ? 'In ' + feet(s.toTurn).replace('ft', 'feet').replace('mi', 'miles') + ', ' + s.step.text : '';
   const key = s.step.index + (s.toTurn < 40 ? 'now' : 'soon'); if (call && key !== S.said) { S.said = key; speak(call); }
 }

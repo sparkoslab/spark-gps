@@ -2,6 +2,8 @@
 
 Maps, search and turn-by-turn directions from your own computer. Nobody learns where you are or where you're going, because nothing is looked up online.
 
+**[Try it in your browser](https://sparkoslab.github.io/demo/gps/)**, nothing to install: search San Francisco or Seattle, compare routes and ride along with a pretend car.
+
 ![A trip across San Francisco](docs/desktop.jpg)
 
 ## Try it in three commands
@@ -16,7 +18,7 @@ python3 server.py
 
 Open <http://localhost:8332>, pick a place and press **Demo drive**. Python 3.9 or newer and git are all it needs. If that port is taken, add `--port 18332`.
 
-> **Tried:** the demo, on a Mac (Python 3.9) and in a bare Linux container (Python 3.14), clicked through in Chromium and in WebKit, the engine Safari uses. **Not proven yet:** driving with it on a real road, a real phone, Windows.
+> **Tried:** the demo, on a Mac (Python 3.9) and in a bare Linux container (Python 3.14), clicked through in Chromium and in WebKit, the engine Safari uses. The browser demo was clicked through in those two and in Firefox, at phone and desktop size. **Not proven yet:** driving with it on a real road, a real phone, Windows.
 
 ![Driving](docs/drive-desktop.jpg)
 
@@ -82,9 +84,10 @@ While a demo drive is on, `__sparkGpsSetTime(12.5)` in the browser console holds
 
 ```bash
 python3 -m unittest discover tests
+python3 tools/web_demo/build.py out/gps     # rebuild the browser demo
 ```
 
-The browser tests also need `pip install playwright` and `playwright install chromium`; without them they are skipped.
+The browser tests also need `pip install playwright` and `playwright install chromium`; without them they are skipped. `tests/test_web_demo.py` asks the browser demo and the real server the same random trips and searches and compares every answer. It needs Node. `GPS_QUESTIONS=6000` asks that many.
 
 ## Thanks
 
